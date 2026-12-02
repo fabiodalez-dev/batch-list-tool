@@ -11,7 +11,11 @@ use App\Models\Series;
 use App\Models\StockTakeEntry;
 use App\Models\User;
 use Database\Seeders\InitialDataSeeder;
+use Filament\Notifications\Livewire\Notifications;
+use Filament\Notifications\Notification;
+use Filament\Notifications\NotificationMailbox;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Collection;
 use Spatie\Permission\Models\Permission;
 use Spatie\Permission\Models\Role;
 use Spatie\Permission\PermissionRegistrar;
@@ -301,4 +305,37 @@ function qf_stockEntry(string $type, int $sourceId): ?StockTakeEntry
 function doc_rule(string $type, string $operator, array $settings = []): array
 {
     return ['match' => 'all', 'rules' => ['r' => ['type' => $type, 'data' => ['operator' => $operator, 'settings' => $settings]]]];
+}
+
+/**
+ * The notifications sent so far in this test, read the way Filament's own
+ * assertNotified() reads them. Since Filament 5.12 they wait in a cache
+ * mailbox, no longer in the session; reading them consumes them.
+ *
+ * @return Collection<int, Notification>
+ */
+function bl_pullNotifications(): Collection
+{
+    // Each pull counts against a per-request budget; a test is one request.
+    request()->attributes->remove('filament.notifications.remainingPullWork');
+    // What the publish middleware does at the end of a real request.
+    app(NotificationMailbox::class)->flush();
+
+    $component = new Notifications;
+    $component->mount();
+    $component->pullNotifications();
+
+    return collect($component->notifications->all())->values();
+}
+
+/**
+ * The last notification sent: [title, body].
+ *
+ * @return array{0: string, 1: string}
+ */
+function bl_lastNotified(): array
+{
+    $last = bl_pullNotifications()->last();
+
+    return [(string) $last?->getTitle(), (string) $last?->getBody()];
 }

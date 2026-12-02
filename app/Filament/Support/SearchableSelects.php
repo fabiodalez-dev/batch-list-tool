@@ -493,7 +493,10 @@ final class SearchableSelects
         string $name = 'repository_id',
         ?\Closure $queryModifier = null,
     ): Select {
-        $relationshipQuery = $queryModifier ?? fn ($q) => $q;
+        // Filament injects the relationship query by name ("query"); since 5.12 it also
+        // runs this modifier to check the selected value, so a caller's closure gets
+        // the query positionally whatever it names its parameter.
+        $relationshipQuery = static fn ($query) => $queryModifier instanceof \Closure ? ($queryModifier($query) ?? $query) : $query;
 
         return Select::make($name)
             ->relationship('repository', 'name', $relationshipQuery)
@@ -678,7 +681,10 @@ final class SearchableSelects
         ?\Closure $queryModifier = null,
         string $relationship = 'location',
     ): Select {
-        $relationshipQuery = $queryModifier ?? fn ($q) => $q;
+        // Filament injects the relationship query by name ("query"); since 5.12 it also
+        // runs this modifier to check the selected value, so a caller's closure gets
+        // the query positionally whatever it names its parameter.
+        $relationshipQuery = static fn ($query) => $queryModifier instanceof \Closure ? ($queryModifier($query) ?? $query) : $query;
 
         return Select::make($name)
             ->relationship($relationship, 'name', $relationshipQuery)

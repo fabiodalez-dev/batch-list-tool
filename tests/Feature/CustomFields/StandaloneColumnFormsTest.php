@@ -83,7 +83,9 @@ function scf_define(Repository $repo, string $entity, string $key, string $label
 /** Every field in a resource's form, keyed by name. */
 function scf_formFields(string $resource, string $listPage): array
 {
-    $schema = Schema::make(Livewire::test($listPage)->instance());
+    // The model the resource's own pages give the form: since Filament 5.12 a
+    // relationship Select reads it to cast its state.
+    $schema = Schema::make(Livewire::test($listPage)->instance())->model($resource::getModel());
 
     $fields = [];
     foreach ($resource::form($schema)->getFlatComponents(withHidden: true) as $component) {

@@ -13,7 +13,6 @@ use App\Models\Repository;
 use App\Models\User;
 use Filament\Forms\Components\Repeater;
 use Illuminate\Foundation\Testing\RefreshDatabase;
-use Illuminate\Support\Arr;
 use Livewire\Livewire;
 use OwenIt\Auditing\Models\Audit;
 use Spatie\Permission\Models\Permission;
@@ -79,9 +78,7 @@ function rr_doc(Box $box, array $attrs = []): Document
 /** The last notification sent: [title, body]. */
 function rr_notified(): array
 {
-    $last = Arr::last(session()->get('filament.claimed_notifications', []));
-
-    return [(string) ($last['title'] ?? ''), (string) ($last['body'] ?? '')];
+    return bl_lastNotified();
 }
 
 /**

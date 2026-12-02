@@ -120,7 +120,9 @@ it('sorts the Authorities list by Past Reference Code', function (): void {
     $a = aal_authority(['previous_temporary_identifiers' => 'AAA']);
     $c = aal_authority(['previous_temporary_identifiers' => 'CCC']);
 
+    // Hidden by default: since Filament 5.12 only a shown column is sorted.
     Livewire::test(ListAuthorities::class)
+        ->toggleAllTableColumns()
         ->sortTable('previous_temporary_identifiers')
         ->assertCanSeeTableRecords([$a, $b, $c], inOrder: true)
         ->sortTable('previous_temporary_identifiers', 'desc')

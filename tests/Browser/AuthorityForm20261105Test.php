@@ -18,6 +18,8 @@ it('lists the years newest first in the browser', function () {
 
     $page->assertSee('Control Area')->assertSee('Select Year');
     $page->script("document.querySelector('[id=\"form.practice_dates_start\"], [id=\"data.practice_dates_start\"]').closest('.fi-fo-field').querySelector('button').click()");
+    // Filament 5.12 fills the options list once the dropdown has opened.
+    $page->wait(1);
 
     $years = $page->script("Array.from(document.querySelectorAll('.fi-dropdown-panel li, .fi-select-input-option')).map(e => e.textContent.trim()).filter(t => /^\\d{4}$/.test(t))");
 

@@ -458,7 +458,8 @@ it('edits the Past Reference Code under Alternate Identification, once, keeping 
     $page = Livewire::test(EditDocument::class, ['record' => $document->getKey()])
         ->assertFormSet(['custom.past_reference_code' => ['P1', 'P2']]);
     // A tag input, not the plain text input the Custom fields section would make.
-    expect(substr_count($page->html(), 'Past Reference Code'))->toBe(1);
+    // One field label; the tag input also names its group with an aria-label.
+    expect(preg_match_all('/fi-fo-field-label-content">\s*Past Reference Code\s*</', $page->html()))->toBe(1);
 
     $page->fillForm(['custom.past_reference_code' => ['P1', 'P2', 'P3']])
         ->call('save')
