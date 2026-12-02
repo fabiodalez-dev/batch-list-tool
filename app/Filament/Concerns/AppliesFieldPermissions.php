@@ -41,8 +41,8 @@ use Filament\Tables\Columns\Column as TableColumn;
  * - For disabled-state we read the component's existing `$isDisabled`
  *   via reflection (the property is declared on
  *   `Concerns\CanBeDisabled` in the Filament base trait) and wrap it
- *   with an `OR` against our gate. We then re-apply `dehydrated(true)`
- *   so the disabled input still round-trips its current value on save.
+ *   with an `OR` against our gate. The field is dehydrated only when
+ *   the role may write it, so a forbidden value never reaches the save.
  *
  * Both closures re-evaluate on every render cycle, so a role change
  * takes effect on the next Livewire refresh — same as Filament's own
@@ -89,12 +89,15 @@ trait AppliesFieldPermissions
             return $existing || ! FieldPermissions::canWrite($resource, $name);
         });
 
-        // `disabled()` auto-installs `dehydrated(fn => !disabled)`, which
-        // would drop the value from the save payload. Force it true so
-        // the existing column value round-trips on save — preventing
-        // accidental NULL-out of read-only fields. Same pattern the
-        // codebase already uses on `repository_id` Selects.
-        $component->dehydrated(true);
+        // `disabled()` auto-installs `dehydrated(fn => !disabled)`. A field
+        // disabled only by a business rule keeps round-tripping, as before.
+        // A field the role may NOT write is never dehydrated: disabled() is
+        // only a widget state, and the value of a disabled field is still
+        // whatever the browser sends, so dehydrating it let a Livewire update
+        // write a field the matrix forbids (security audit 2026-12-02). Not
+        // dehydrated, it is absent from getState(): EditRecord leaves the
+        // column untouched (no NULL-out) and CreateRecord uses the default.
+        $component->dehydrated(static fn (): bool => FieldPermissions::canWrite($resource, $name));
 
         return $component;
     }

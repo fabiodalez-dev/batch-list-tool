@@ -18,7 +18,6 @@ use Filament\Actions\Action;
 use Filament\Actions\ActionGroup;
 use Filament\Actions\BulkAction;
 use Illuminate\Foundation\Testing\RefreshDatabase;
-use Illuminate\Support\Arr;
 use Livewire\Livewire;
 use OwenIt\Auditing\Models\Audit;
 
@@ -59,10 +58,7 @@ function bb_location(string $name, string $type = 'external', ?int $repoId = nul
 /** The last notification the action sent: [title, body]. */
 function bb_notified(): array
 {
-    // Filament moves what was sent here at the end of each Livewire request.
-    $last = Arr::last(session()->get('filament.claimed_notifications', []));
-
-    return [(string) ($last['title'] ?? ''), (string) ($last['body'] ?? '')];
+    return bl_lastNotified();
 }
 
 /* ---- Issue 2: Create Box order of fields ---------------------------------- */

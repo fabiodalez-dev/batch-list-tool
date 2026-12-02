@@ -8,7 +8,6 @@ use App\Models\Series;
 use App\Models\User;
 use Filament\Facades\Filament;
 use Filament\Livewire\DatabaseNotifications;
-use Filament\Notifications\Livewire\Notifications;
 use Filament\Notifications\Notification;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
@@ -78,9 +77,7 @@ it('tells the user where the result will appear', function (): void {
         ->call('startImport');
 
     // Read the flashed notifications once (assertNotified would consume them).
-    $flashed = new Notifications;
-    $flashed->mount();
-    $started = $flashed->notifications->first(fn (Notification $n): bool => $n->getTitle() === 'Import started');
+    $started = bl_pullNotifications()->first(fn (Notification $n): bool => $n->getTitle() === 'Import started');
 
     expect($started)->not->toBeNull()
         ->and((string) $started->getBody())->toContain('bell icon')

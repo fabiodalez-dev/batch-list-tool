@@ -156,6 +156,11 @@ it('takes the safety snapshot before attempting any import', function () {
             return $relativePath;
         }
 
+        protected function assertArchiveProducedHere(string $localZip): void
+        {
+            // No real archive here; provenance has its own tests.
+        }
+
         protected function extractSqlDump(string $zipPath): string
         {
             return tempnam(sys_get_temp_dir(), 'probe') . '.sql';
@@ -245,6 +250,7 @@ it('materialises a remote-disk archive into a local temp file before extracting'
     $zip->addFromString('db-dumps/dump.sql', 'SELECT 1;');
     $zip->close();
     Storage::disk('remote_bc')->put('Laravel/backup.zip', file_get_contents($zipPath));
+    BackupRun::create(['type' => 'backup', 'status' => 'success', 'archive_sha256' => hash_file('sha256', $zipPath)]);
     // $zipPath is a tempnam() path created two lines above — not user input.
     // nosemgrep: php.lang.security.unlink-use.unlink-use
     @unlink($zipPath);

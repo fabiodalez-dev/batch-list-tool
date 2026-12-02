@@ -39,6 +39,12 @@ return Application::configure(basePath: dirname(__DIR__))
         // the plain-`auth` routes outside the panel (security audit 2026-11-13).
         $middleware->appendToGroup('web', EnsureUserIsActive::class);
 
+        // A session whose password changed after it signed in is ended on every
+        // web route, not only inside the panel: AuthenticateSession was in the
+        // panel stack alone, so after a password reset an old session still
+        // downloaded backups and attachments (security audit 2026-12-02).
+        $middleware->authenticateSessions();
+
         // Fortify registers no `login` route (views = false), so a guest on a
         // plain-`auth` route crashed with "Route [login] not defined" instead
         // of being sent to the panel login.

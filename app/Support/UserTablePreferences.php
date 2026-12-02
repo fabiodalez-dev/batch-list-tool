@@ -12,8 +12,9 @@ use Livewire\Component;
  * user after logging out. So the order is associated with the user?"
  *
  * Filament keeps each list's column order and hidden columns in the session
- * (tables.<key>_columns and tables.<key>_has_reordered_columns) and reads
- * them back when a table boots. Rather than override that in every list
+ * (filament.tables.<key>.columns and filament.tables.<key>.has_reordered_columns
+ * since Filament 5.12; tables.<key>_columns before) and reads them back when a
+ * table boots. Rather than override that in every list
  * page and relation manager, this keeps the session as Filament's working
  * copy and mirrors it to user_table_preferences:
  *
@@ -32,6 +33,11 @@ class UserTablePreferences
 
     /** Hash of each layout as last saved, keyed by md5 of the table key. */
     public const string SAVED_SESSION_KEY = 'user_table_preferences.saved';
+
+    /** The last segments of Filament's two session keys for a table's layout. */
+    private const string COLUMNS = 'columns';
+
+    private const string HAS_REORDERED = 'has_reordered_columns';
 
     public static function seedSession(): void
     {
@@ -55,8 +61,8 @@ class UserTablePreferences
 
         $saved = [];
         foreach (UserTablePreference::query()->where('user_id', $userId)->get() as $preference) {
-            session()->put($preference->table_key . '_columns', $preference->columns);
-            session()->put($preference->table_key . '_has_reordered_columns', $preference->has_reordered);
+            session()->put($preference->table_key . '.' . self::COLUMNS, $preference->columns);
+            session()->put($preference->table_key . '.' . self::HAS_REORDERED, $preference->has_reordered);
             $saved[md5($preference->table_key)] = self::hash($preference->columns, $preference->has_reordered);
         }
 
@@ -94,7 +100,7 @@ class UserTablePreferences
             return;
         }
 
-        $tableKey = Str::beforeLast($component->getTableColumnsSessionKey(), '_columns');
+        $tableKey = Str::beforeLast($component->getTableColumnsSessionKey(), '.' . self::COLUMNS);
         $hasReordered = (bool) session($component->getHasReorderedTableColumnsSessionKey(), false);
         $saved = (array) session(self::SAVED_SESSION_KEY, []);
         $slot = md5($tableKey);
@@ -129,9 +135,12 @@ class UserTablePreferences
      */
     public static function forgetSessionLayouts(): void
     {
-        $tables = session('tables');
-        if (is_array($tables)) {
-            session()->put('tables', self::withoutLayouts($tables));
+        // "tables" holds what Filament before 5.12 left in a session.
+        foreach (['filament.tables', 'tables'] as $root) {
+            $tables = session($root);
+            if (is_array($tables)) {
+                session()->put($root, self::withoutLayouts($tables));
+            }
         }
 
         session()->forget([self::SAVED_SESSION_KEY, self::OWNER_SESSION_KEY]);
@@ -144,7 +153,7 @@ class UserTablePreferences
     private static function withoutLayouts(array $node): array
     {
         foreach ($node as $key => $value) {
-            if (is_string($key) && (str_ends_with($key, '_columns') || str_ends_with($key, '_has_reordered_columns'))) {
+            if (is_string($key) && (in_array($key, [self::COLUMNS, self::HAS_REORDERED], true) || str_ends_with($key, '_columns'))) {
                 unset($node[$key]);
             } elseif (is_array($value)) {
                 $node[$key] = self::withoutLayouts($value);

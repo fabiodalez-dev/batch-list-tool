@@ -140,6 +140,13 @@ class BrandingPage extends Page
                             ->directory('branding')
                             ->image()
                             ->maxSize(2048)
+                            // The form is filled with the current logo path and
+                            // this page has no record, so the global tamper
+                            // protection must be told that this one path is ours.
+                            ->preventFilePathTampering(
+                                allowFilePathUsing: fn (?string $file): bool => filled($file)
+                                    && $file === app(BrandingSettings::class)->logo_path,
+                            )
                             ->helperText('Uploaded image is served locally from the public disk. Leave empty to keep the current logo.'),
 
                         Toggle::make('clear_logo')

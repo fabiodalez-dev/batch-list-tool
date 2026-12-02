@@ -287,7 +287,12 @@ class UserResource extends Resource
             ])
             ->bulkActions([
                 BulkActionGroup::make([
-                    DeleteBulkAction::make(),
+                    // Each selected user is checked against UserPolicy::delete,
+                    // so the super_admin and no-self-delete guards apply to a
+                    // bulk delete too; deleteAny alone let an admin trash a
+                    // super_admin or themselves (security audit 2026-12-02).
+                    DeleteBulkAction::make()
+                        ->authorizeIndividualRecords('delete'),
                 ]),
             ]);
     }

@@ -64,9 +64,11 @@ function ls_order(Testable $page): array
  */
 function ls_assertSort(string $list, string $column, array $expected, ?array $descending = null): void
 {
-    expect(ls_order(Livewire::test($list)->sortTable($column)))->toBe($expected);
+    // Since Filament 5.12 a column hidden by the column manager is not sorted,
+    // as on screen, where only a shown column has its sort control.
+    expect(ls_order(Livewire::test($list)->toggleAllTableColumns()->sortTable($column)))->toBe($expected);
 
-    $page = Livewire::test($list)->sortTable($column)->sortTable($column, 'desc');
+    $page = Livewire::test($list)->toggleAllTableColumns()->sortTable($column)->sortTable($column, 'desc');
     expect(ls_order($page))->toBe($descending ?? array_reverse($expected));
 }
 

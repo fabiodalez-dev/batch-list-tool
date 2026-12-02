@@ -60,6 +60,12 @@ class RestoreDatabase
             // disk this is a cheap copy. $localZip is cleaned up in finally.
             $localZip = $this->materialiseArchive($disk, $zipPath);
 
+            // STEP A3 — only an archive a backup run of this installation
+            // produced. A destination disk can be one an admin defined and
+            // runs, so whatever it returns is untrusted until its hash matches
+            // a recorded run (security audit 2026-12-02).
+            $this->assertArchiveProducedHere($localZip);
+
             // STEP B — extract the .sql dump from db-dumps/ inside the zip.
             $sqlPath = $this->extractSqlDump($localZip);
 
@@ -295,6 +301,12 @@ class RestoreDatabase
             $password = config('backup.backup.password');
 
             if (is_string($password) && $password !== '') {
+                // With a password configured every archive this installation
+                // makes is encrypted: a plain entry was not made here.
+                if ((int) ($zip->statName($entry)['encryption_method'] ?? ZipArchive::EM_NONE) === ZipArchive::EM_NONE) {
+                    throw new RuntimeException('The SQL dump in this archive is not encrypted although a backup password is configured, so it is not restored.');
+                }
+
                 $zip->setPassword($password);
             }
 
@@ -326,6 +338,30 @@ class RestoreDatabase
             return $sqlPath;
         } finally {
             $zip->close();
+        }
+    }
+
+    /**
+     * Refuse an archive whose SHA-256 no backup run recorded. The hash is of
+     * the local copy just materialised, i.e. of exactly the bytes that will be
+     * extracted and imported.
+     *
+     * @throws RuntimeException if no backup run produced this archive.
+     */
+    protected function assertArchiveProducedHere(string $localZip): void
+    {
+        $hash = is_file($localZip) ? hash_file('sha256', $localZip) : false;
+
+        $known = is_string($hash) && BackupRun::query()
+            ->where('type', 'backup')
+            ->where('archive_sha256', $hash)
+            ->exists();
+
+        if (! $known) {
+            throw new RuntimeException(
+                'This archive was not produced by a backup of this installation, so it is not restored. '
+                . 'Only archives made after the backup fingerprint was introduced can be restored: run a new backup first.'
+            );
         }
     }
 

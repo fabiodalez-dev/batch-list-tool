@@ -162,3 +162,31 @@ it('keeps a relation manager table layout too', function (): void {
 
     expect($mount()->instance()->isTableColumnToggledHidden('resolved_at'))->toBeTrue();
 });
+
+it('keeps a layout saved before Filament 5.12 renamed the table session keys', function (): void {
+    $user = bl_actor('super_admin');
+    Auth::login($user);
+    $default = utp_defaultOrder(Livewire::test(ListPractices::class));
+    $reordered = array_merge([end($default)], array_slice($default, 0, -1));
+    $columns = collect(Livewire::test(ListPractices::class)->instance()->getDefaultTableColumnState())
+        ->sortBy(fn (array $c): int => (int) array_search($c['name'], $reordered, true))
+        ->values()->all();
+
+    // The key the earlier Filament used: "tables.<md5 of the page class>".
+    UserTablePreference::query()->where('user_id', $user->id)->delete();
+    UserTablePreference::query()->create([
+        'user_id' => $user->id,
+        'table_key' => 'tables.' . md5(ListPractices::class),
+        'columns' => $columns,
+        'has_reordered' => true,
+    ]);
+
+    (require database_path('migrations/2026_12_02_000002_rekey_user_table_preferences_for_filament_5_12.php'))->up();
+
+    expect(UserTablePreference::query()->where('user_id', $user->id)->value('table_key'))
+        ->toBe('filament.tables.' . hash('sha256', ListPractices::class));
+
+    utp_freshLogin($user);
+
+    expect(utp_order(Livewire::test(ListPractices::class)))->toBe($reordered);
+});
