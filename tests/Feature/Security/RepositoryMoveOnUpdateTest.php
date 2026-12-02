@@ -29,9 +29,12 @@ it('does not let an editor move a batch into a repository they do not belong to'
     $batch = qf_batch(['repository_id' => $a->id]);
     $this->actingAs(bl_actor('editor', $a));
 
-    expect(fn () => livewire(EditBatch::class, ['record' => $batch->getRouteKey()])
+    // repository_id is not writable by an editor in the field matrix, so since
+    // the 2026-12-02 audit the posted value never reaches the save at all; the
+    // model guard below is the second line and has its own test.
+    livewire(EditBatch::class, ['record' => $batch->getRouteKey()])
         ->fillForm(['repository_id' => $b->id])
-        ->call('save'))->toThrow(DomainException::class);
+        ->call('save');
 
     expect(Batch::withoutGlobalScopes()->find($batch->id)->repository_id)->toBe($a->id);
 });

@@ -19,6 +19,7 @@ class BackupRun extends Model
         'finished_at',
         'duration_seconds',
         'size_bytes',
+        'archive_sha256',
         'message',
         'triggered_by_user_id',
     ];

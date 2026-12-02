@@ -114,6 +114,13 @@ function encryptedBackupFixture(string $password, string $sql): string
     $zip->setEncryptionName('db-dumps/mysql-test.sql', ZipArchive::EM_AES_256, $password);
     $zip->close();
 
+    // A restore accepts only an archive a backup run recorded (audit 2026-12-02).
+    BackupRun::create([
+        'type' => 'backup',
+        'status' => 'success',
+        'archive_sha256' => hash_file('sha256', Storage::disk('local')->path('Logistics Tool/backup.zip')),
+    ]);
+
     return 'Logistics Tool/backup.zip';
 }
 

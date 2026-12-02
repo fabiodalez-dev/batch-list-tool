@@ -7,6 +7,7 @@ use Illuminate\Support\Facades\Log;
 use Spatie\Backup\BackupDestination\BackupDestination;
 use Spatie\Backup\Events\BackupHasFailed;
 use Spatie\Backup\Events\BackupWasSuccessful;
+use Spatie\Backup\Events\BackupZipWasCreated;
 use Spatie\Backup\Events\CleanupHasFailed;
 use Spatie\Backup\Events\CleanupWasSuccessful;
 
@@ -34,6 +35,12 @@ class RecordBackupRun
     /** The page-started BackupRun the running backup reports into, if any. */
     private static ?int $currentRunId = null;
 
+    /** The local zip spatie built for the running backup, before it is copied. */
+    private static ?string $pendingZipPath = null;
+
+    /** @var array<string, string> SHA-256 per local zip path, hashed once per run. */
+    private static array $zipHashes = [];
+
     /**
      * Run $callback with backup events written onto the BackupRun $runId.
      *
@@ -54,9 +61,37 @@ class RecordBackupRun
         }
     }
 
+    /**
+     * Remember where spatie built the archive. It is hashed later, on success:
+     * spatie's own EncryptBackupArchive listens to this same event, and only
+     * by the time the zip is copied to the destinations is it final.
+     */
+    public function handleBackupZipWasCreated(BackupZipWasCreated $event): void
+    {
+        self::$pendingZipPath = $event->pathToZip;
+    }
+
+    /**
+     * The SHA-256 of the local archive this run copied to its destinations, or
+     * null when it cannot be read. It is taken from the zip spatie built here,
+     * never from a copy read back from a destination disk, which whoever runs
+     * that disk could have replaced.
+     */
+    public static function pendingArchiveSha256(): ?string
+    {
+        $path = self::$pendingZipPath;
+
+        if ($path === null || ! is_file($path)) {
+            return null;
+        }
+
+        return self::$zipHashes[$path] ??= (string) hash_file('sha256', $path);
+    }
+
     public function handleBackupWasSuccessful(BackupWasSuccessful $event): void
     {
         try {
+            $archiveSha256 = self::pendingArchiveSha256();
             $sizeBytes = $this->newestBackupSize($event->diskName, $event->backupName);
             $message = "Backup '{$event->backupName}' completed on disk '{$event->diskName}'.";
 
@@ -69,6 +104,7 @@ class RecordBackupRun
                     'status' => $current->status === 'failed' ? 'failed' : 'success',
                     'finished_at' => now(),
                     'size_bytes' => $sizeBytes ?? $current->size_bytes,
+                    'archive_sha256' => $archiveSha256 ?? $current->archive_sha256,
                     'message' => $current->status === 'failed' ? $current->message : $message,
                 ])->save();
 
@@ -82,6 +118,7 @@ class RecordBackupRun
                 'started_at' => now(),
                 'finished_at' => now(),
                 'size_bytes' => $sizeBytes,
+                'archive_sha256' => $archiveSha256,
                 'message' => $message,
             ]);
         } catch (\Throwable $throwable) {

@@ -33,7 +33,10 @@ return [
         'local' => [
             'driver' => 'local',
             'root' => storage_path('app/private'),
-            'serve' => true,
+            // Never served over /storage: this root holds the backup archives
+            // and (under media/) every attachment. Downloads go through the
+            // authenticated, policy-checked routes (security audit 2026-12-02).
+            'serve' => false,
             'throw' => false,
             'report' => false,
         ],

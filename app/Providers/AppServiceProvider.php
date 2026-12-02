@@ -19,6 +19,7 @@ use Filament\Actions\DeleteBulkAction;
 use Filament\Actions\DetachBulkAction;
 use Filament\Actions\ForceDeleteBulkAction;
 use Filament\Actions\RestoreBulkAction;
+use Filament\Forms\Components\FileUpload;
 use Filament\Tables\Enums\FiltersLayout;
 use Filament\Tables\Table;
 use Illuminate\Database\Eloquent\Model;
@@ -112,6 +113,16 @@ class AppServiceProvider extends ServiceProvider
         // Our own bulk actions call modelKeys() or type-hint Collection, and a
         // blanket BulkAction::configureUsing() would break them with a
         // TypeError on the first click.
+        // A FileUpload's state is client-controlled: without this, Filament
+        // signs a temporary URL (or deletes, or saves) for ANY path a user
+        // writes into it, including backup archives and other repositories'
+        // attachments under storage/app/private (security audit 2026-12-02,
+        // high). With it, a string path is honoured only when it is the
+        // record's own stored value or a component allows it explicitly.
+        // SpatieMediaLibraryFileUpload turns it off again in its own setUp(),
+        // which runs after this: its state is media UUIDs, not paths.
+        FileUpload::configureUsing(fn (FileUpload $upload) => $upload->preventFilePathTampering());
+
         foreach ([DeleteBulkAction::class, RestoreBulkAction::class, ForceDeleteBulkAction::class, DetachBulkAction::class] as $bulkAction) {
             $bulkAction::configureUsing(fn (BulkAction $action) => $action->chunkSelectedRecords(250));
         }

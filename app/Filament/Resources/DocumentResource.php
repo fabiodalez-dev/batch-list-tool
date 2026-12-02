@@ -36,6 +36,7 @@ use App\Support\ActiveRepository;
 use App\Support\ColumnLabels\ColumnLabels;
 use App\Support\CustomFields\CustomFieldSchema;
 use App\Support\DisplayDate;
+use App\Support\FieldPermissions;
 use App\Support\LocationBreadcrumbCache;
 use Carbon\Carbon;
 use Filament\Actions\Action;
@@ -163,9 +164,9 @@ class DocumentResource extends Resource
         // Local alias so each gate call stays a one-liner instead of
         // repeating the resource key constant 40+ times.
         $g = fn (Schemas\Components\Component $c): Schemas\Components\Component => self::gateField($c, self::FIELD_PERMISSIONS_KEY);
-        // For a field that must then choose its own dehydrated(): gateField()
-        // forces dehydrated(true), which would write a disabled field's posted
-        // value back on save.
+        // For a field that must then choose its own dehydrated(): it replaces
+        // the one gateField() sets, so it must itself leave out a field the
+        // role may not write.
         $gf = function (Forms\Components\Field $c): Forms\Components\Field {
             self::gateField($c, self::FIELD_PERMISSIONS_KEY);
 
@@ -431,7 +432,8 @@ class DocumentResource extends Resource
                             ->helperText(fn (string $operation): ?string => $operation === 'edit'
                                 ? 'Locked. Use the "Move to box" action to change the box; the batch follows the box automatically (writes an audited movement record).'
                                 : 'Initial batch for this document. After creation, the batch follows the box via the "Move to box" action.'))
-                            ->dehydrated(fn (string $operation): bool => $operation === 'create'),
+                            ->dehydrated(fn (string $operation, Forms\Components\Field $component): bool => $operation === 'create'
+                                && FieldPermissions::canWrite(self::FIELD_PERMISSIONS_KEY, $component->getName())),
                         // F1 (review finding) — current_box_id is READ-ONLY on
                         // EDIT so every box move is forced through the audited
                         // MoveToBoxAction (which writes a BoxMovement, keeps
@@ -451,7 +453,8 @@ class DocumentResource extends Resource
                                 ->icon('heroicon-o-arrow-top-right-on-square')
                                 ->url(fn (?Document $record): ?string => self::currentBoxUrl($record))
                                 ->visible(fn (?Document $record): bool => self::currentBoxUrl($record) !== null)))
-                            ->dehydrated(fn (string $operation): bool => $operation === 'create'),
+                            ->dehydrated(fn (string $operation, Forms\Components\Field $component): bool => $operation === 'create'
+                                && FieldPermissions::canWrite(self::FIELD_PERMISSIONS_KEY, $component->getName())),
                         $g(Forms\Components\Select::make('current_box_type')
                             ->label('Current Box Type')
                             ->searchable()
