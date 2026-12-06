@@ -46,9 +46,10 @@ it('schedules backup:clean daily at 03:00', function () {
     expect($events->first()->expression)->toBe('0 3 * * *');
 });
 
-it('schedules backup:monitor weekly on Monday at 08:00', function () {
+it('schedules backup:monitor every morning at 07:00', function () {
+    // Daily since 2026-12-04: a weekly check left a missed backup unnoticed for up to a week.
     $events = backupScheduledEvents('backup:monitor');
 
     expect($events)->toHaveCount(1);
-    expect($events->first()->expression)->toBe('0 8 * * 1');
+    expect($events->first()->expression)->toBe('0 7 * * *');
 });
