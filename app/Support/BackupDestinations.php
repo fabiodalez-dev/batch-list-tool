@@ -23,6 +23,20 @@ use Illuminate\Support\Facades\Storage;
  */
 class BackupDestinations
 {
+    /** @var list<string> Disk keys this class has put into the filesystem config. */
+    private static array $registered = [];
+
+    /**
+     * The app's own disks (local, public, media, s3, ...): a destination may not
+     * take one of these keys, or it would replace that disk across the app.
+     *
+     * @return list<string>
+     */
+    public static function reservedDiskKeys(): array
+    {
+        return array_values(array_diff(array_keys((array) config('filesystems.disks', [])), self::$registered));
+    }
+
     /**
      * Build runtime filesystem disks for every active destination and wire them
      * into the spatie/laravel-backup disk list.
@@ -43,7 +57,15 @@ class BackupDestinations
                 return;
             }
 
+            $reserved = self::reservedDiskKeys();
+
             foreach (BackupDestination::active()->get() as $destination) {
+                // A row saved before reserved keys were refused (or written by
+                // hand) must not replace one of the app's own disks.
+                if (in_array($destination->disk_key, $reserved, true)) {
+                    continue;
+                }
+
                 self::applyDisk($destination);
                 self::appendBackupDisk($destination->disk_key);
             }
@@ -92,6 +114,7 @@ class BackupDestinations
         $diskConfig = self::buildDiskConfig($destination);
 
         config(['filesystems.disks.' . $destination->disk_key => $diskConfig]);
+        self::$registered = array_values(array_unique([...self::$registered, $destination->disk_key]));
     }
 
     /**
@@ -141,9 +164,31 @@ class BackupDestinations
             // misconfigured row can never reference an undefined driver.
             default => [
                 'driver' => 'local',
-                'root' => $cfg['root'] ?? storage_path('app/backups/' . $diskKey),
+                'root' => self::localRoot($cfg['root'] ?? null, $diskKey),
             ],
         };
+    }
+
+    /**
+     * A local destination's folder. A relative path is taken from the app's
+     * storage folder: resolved against the current directory it pointed
+     * somewhere else for the nightly cron than for the web page, which then
+     * could not see the archives the cron wrote.
+     */
+    private static function localRoot(mixed $root, string $diskKey): string
+    {
+        $root = is_string($root) ? trim($root) : '';
+
+        if ($root === '') {
+            return storage_path('app/backups/' . $diskKey);
+        }
+
+        // Absolute already: "/..." or a Windows drive ("C:\..." / "C:/...").
+        if (str_starts_with($root, '/') || (strlen($root) > 2 && ctype_alpha($root[0]) && $root[1] === ':')) {
+            return $root;
+        }
+
+        return storage_path(preg_replace('#^storage/#', '', $root));
     }
 
     /**
@@ -163,5 +208,15 @@ class BackupDestinations
         ]));
 
         config(['backup.backup.destination.disks' => $disks]);
+
+        // Monitored like the local copy: a remote destination that stops
+        // receiving archives is reported by backup:monitor, not discovered on
+        // the day it is needed.
+        $monitors = (array) config('backup.monitor_backups', []);
+
+        if (isset($monitors[0]['disks'])) {
+            $monitors[0]['disks'] = array_values(array_unique([...(array) $monitors[0]['disks'], $diskKey]));
+            config(['backup.monitor_backups' => $monitors]);
+        }
     }
 }

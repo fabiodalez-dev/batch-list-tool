@@ -245,6 +245,9 @@ class BackupDestinationResource extends Resource
                             ->label('Disk key')
                             ->maxLength(64)
                             ->unique(ignoreRecord: true)
+                            // The app's own disks: taking one of these keys would replace it.
+                            ->notIn(fn (): array => BackupDestinations::reservedDiskKeys())
+                            ->validationMessages(['not_in' => 'This key is used by the application itself; choose another one.'])
                             ->placeholder('auto-generated from the name')
                             ->helperText('Internal identifier (lowercase letters, numbers, underscores). Leave blank to generate it automatically from the name.')
                             ->dehydrateStateUsing(fn (?string $state): string => self::slugDiskKey((string) $state)),
@@ -276,7 +279,8 @@ class BackupDestinationResource extends Resource
         $i = 2;
 
         while (
-            BackupDestination::query()
+            in_array($candidate, BackupDestinations::reservedDiskKeys(), true)
+            || BackupDestination::query()
                 ->where('disk_key', $candidate)
                 ->when($ignoreId !== null, fn ($q) => $q->whereKeyNot($ignoreId))
                 ->exists()

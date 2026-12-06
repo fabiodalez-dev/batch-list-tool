@@ -199,9 +199,12 @@ test('Batch numbers 1-29 map to MAIN_COLLECTION (Batch::MAIN_COLLECTION_MAX = 29
 /* 14. batches 30+ → Notary Accessions. */
 test('Batch numbers >= 30 map to NOTARY_ACCESSION via factory convention', function () {
     $repo = makeRepository_batch('NA');
+    // One random base for all three: a separate random offset per number let two
+    // of them land on the same batch_number in this repository now and then.
+    $base = 6000 + random_int(0, 999) * 100;
     foreach ([30, 40, 99] as $n) {
         // makeBatch_batch encodes the rule: <=29 MAIN_COLLECTION, else NOTARY_ACCESSION.
-        $b = makeBatch_batch($repo->id, $n + 6000 + random_int(0, 999));
+        $b = makeBatch_batch($repo->id, $n + $base);
         expect($b->type)->toBe('NOTARY_ACCESSION');
     }
 });

@@ -30,6 +30,7 @@ use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\ServiceProvider;
+use Illuminate\Support\Str;
 use Illuminate\Validation\Rules\Password;
 use Illuminate\Validation\ValidationException;
 use Laravel\Telescope\TelescopeServiceProvider;
@@ -296,7 +297,12 @@ class AppServiceProvider extends ServiceProvider
                 static fn ($email): bool => is_string($email) && $email !== '',
             ));
 
-            config(['backup.notifications.mail.to' => $recipients]);
+            // An empty list in the settings (the default) keeps the address
+            // config/backup.php reads from MAIL_BACKUP_RECIPIENT: overwriting it
+            // with [] left every backup failure without a recipient.
+            if ($recipients !== []) {
+                config(['backup.notifications.mail.to' => $recipients]);
+            }
 
             // Per-event toggles: clear the channel list for any event the admin
             // has switched off so spatie skips sending that notification.
@@ -362,7 +368,17 @@ class AppServiceProvider extends ServiceProvider
             Log::info('Pre-migrate safety backup: taking DB-only snapshot before migrations run.', [
                 'driver' => $driver,
             ]);
-            Artisan::call('backup:run', ['--only-db' => true]);
+            // Local only, like the pre-restore snapshot: a deploy must not wait
+            // on (or fail because of) a remote destination.
+            $exitCode = Artisan::call('backup:run', ['--only-db' => true, '--only-to-disk' => 'local']);
+
+            if ($exitCode !== 0) {
+                Log::warning('Pre-migrate safety backup failed; continuing with migrations.', [
+                    'driver' => $driver,
+                    'exit_code' => $exitCode,
+                    'output' => Str::limit(trim(Artisan::output()), 500),
+                ]);
+            }
         } catch (\Throwable $throwable) {
             // Do NOT block migrations on a backup failure (e.g. first-time
             // setup before spatie is usable). Log clearly so it is visible.

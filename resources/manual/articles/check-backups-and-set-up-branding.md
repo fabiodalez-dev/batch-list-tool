@@ -10,17 +10,19 @@ This guide is for administrators of Logistics Tool. It explains how to confirm o
 
 ## 1. Open the Backup & Health page
 
-In the sidebar, under **Administration**, select **Backup & Health**. The **Backup & health** page opens with three status cards at the top, followed by the **Backup archives** list, the **Run history** table and the **Retention policy** form.
+In the sidebar, under **Administration**, select **Backup & Health**. The **Backup & health** page opens with three status cards at the top, followed by the **Safeguards** panel, the **Backup archives** list, the **Run history** table and the **Retention policy** and **Notifications** forms.
 
 ![Open the Backup & Health page](./block_open-backup-health.png)
 
 ## 2. Read the status cards
 
-Check the three cards at the top of the page. **Database** shows **Connected** when the application can reach its database. **Latest backup** shows the name, date and time (dd-mm-yyyy hh:mm) and size of the most recent archive on this server; an amber card reading **No backups found** means that no archive exists yet. **Local storage** shows the free space on the server disk where backups are written, marked **(healthy)** below 75% used, **(getting full)** from 75% to 90% and **(low space)** above 90%.
+Check the three cards at the top of the page. **Database** shows **Connected** when the application can reach its database. **Latest backup** shows the name, date and time (dd-mm-yyyy hh:mm) and size of the most recent archive on this server; the card turns amber when no archive exists yet (**No backups found**) or when the latest archive is more than a day old, which means the nightly backup did not run or failed. **Local storage** shows the free space on the server disk where backups are written, marked **(healthy)** below 75% used, **(getting full)** from 75% to 90% and **(low space)** above 90%.
+
+Below the cards, the **Safeguards** panel checks three things that make the backups worth having. **Archives encrypted** is green when every archive is protected by the backup password. **Copy off this server** is green when the archives are also copied to a destination on another machine: with this server as the only destination, losing the server or its disk loses the backups too. **Failure emails** is green when at least one recipient is set and the server can send email, so a failed backup does not go unnoticed. A red item states what is missing; settings marked *.env* are changed on the server by your IT department.
 
 ## 3. Review the backup archives
 
-The **Backup archives** list shows every archive held on the configured destinations, newest first, with its **File**, **Disk**, **Size** and **Date**. Select **Download** to save a copy of an archive. Select **Delete** only when an archive is no longer required; you are asked to confirm, and the deletion cannot be undone. Super administrators also see **Restore**, which overwrites the live database: the application first takes a fresh database safety snapshot, and you must tick the acknowledgement and type the current database name before the restore proceeds.
+The **Backup archives** list shows every archive held on the configured destinations, newest first, with its **File**, **Disk**, **Size** and **Date**. Select **Download** to save a copy of an archive. Select **Delete** only when an archive is no longer required; you are asked to confirm, and the deletion cannot be undone. Super administrators also see **Restore**, which overwrites the live database: you must tick the acknowledgement and type the current database name before the restore proceeds. The restore then runs in the background and takes a few minutes: the application first takes a fresh database safety snapshot, then replaces the database with the contents of the archive. Avoid editing records meanwhile, because changes made during the restore are overwritten. The result appears in the notifications (bell icon). After a restore everyone, including you, signs in again.
 
 ## 4. Check the run history
 
@@ -32,7 +34,9 @@ Backups run automatically every night at 02:30 (server time). To take an additio
 
 ## 6. Set the retention policy
 
-Scroll to **Retention policy** and enter how many backups to keep in **Keep daily backups** (days), **Keep weekly backups** (weeks) and **Keep monthly backups** (months). Select **Save retention** to store the values. The nightly cleanup, which runs at 03:00 after the nightly backup, applies the saved values to every destination from its next run onwards.
+Scroll to **Retention policy** and enter how many backups to keep in **Keep daily backups** (days), **Keep weekly backups** (weeks) and **Keep monthly backups** (months). Select **Save settings** to store the values. The nightly cleanup, which runs at 03:00 after the nightly backup, applies the saved values to every destination from its next run onwards.
+
+Under **Notifications**, enter the email addresses that receive backup emails, pressing Enter after each one. Leave **Email when a backup or cleanup fails, or no recent backup is found** switched on; switch on **Email after every successful backup** only if you also want a message for each successful run. Select **Save settings**. When no address is entered here, the emails go to the address set on the server by your IT department.
 
 ## 7. Add a backup destination
 

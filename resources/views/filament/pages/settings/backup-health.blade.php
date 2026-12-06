@@ -1,7 +1,7 @@
 {{--
     Backup & health page view.
 
-    Read-only health summary (DB status, latest backup, disk space) rendered as
+    Read-only health summary (DB status, latest backup, disk space, safeguards) rendered as
     native Filament sections (theme-aware surface/border, not hardcoded
     white/gray), followed by the retention settings form. Header actions
     (Run backup now) are mounted via getHeaderActions().
@@ -105,6 +105,26 @@
         </x-filament::section>
 
     </div>
+
+    {{-- ── Safeguards: encryption, off-server copy, failure emails ─────── --}}
+    <x-filament::section compact>
+        <x-slot name="heading">Safeguards</x-slot>
+        <ul class="divide-y divide-gray-100 dark:divide-white/5">
+            @foreach($this->health['safeguards'] ?? [] as $safeguard)
+                <li class="flex items-start gap-3 py-2">
+                    @if($safeguard['ok'])
+                        <x-heroicon-o-check-circle class="mt-0.5 size-5 shrink-0 text-success-500" />
+                    @else
+                        <x-heroicon-o-exclamation-triangle class="mt-0.5 size-5 shrink-0 text-danger-500" />
+                    @endif
+                    <div>
+                        <p class="text-sm font-semibold {{ $safeguard['ok'] ? 'text-gray-800 dark:text-gray-200' : 'text-danger-600 dark:text-danger-400' }}">{{ $safeguard['label'] }}</p>
+                        <p class="text-xs text-gray-500 dark:text-gray-400">{{ $safeguard['message'] }}</p>
+                    </div>
+                </li>
+            @endforeach
+        </ul>
+    </x-filament::section>
 
     {{-- ── Backup archives ──────────────────────────────────────────────── --}}
     @php($backups = $this->listBackups())
@@ -235,7 +255,7 @@
 
         <div class="mt-6 flex items-center gap-3">
             <x-filament::button type="submit" color="primary" icon="heroicon-o-check">
-                {{ __('Save retention') }}
+                {{ __('Save settings') }}
             </x-filament::button>
         </div>
     </form>

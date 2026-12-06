@@ -48,6 +48,11 @@ return [
                     // Logs are not data, and the import logs alone run to
                     // 60-70 MB each: they tripled the nightly archive.
                     storage_path('logs'),
+                    // The code is in the git repository; the deploy rebuilds it.
+                    // .git alone was 49 MB of every nightly archive.
+                    base_path('.git'),
+                    // Compiled views and framework caches are rebuilt on boot.
+                    storage_path('framework'),
                 ],
 
                 /*
@@ -175,18 +180,21 @@ return [
              * `local` is the always-on copy on the cPanel disk (fast restore,
              * single-failure risk).
              *
-             * `s3` is the off-site copy — enabled automatically when AWS_*
-             * env vars are populated. Pre-configured to land in the bucket
-             * named by `BACKUP_S3_BUCKET` env. NAF can drop in their own
-             * Backblaze B2 / Wasabi / OVH S3-compatible credentials and the
-             * destination "just works" without code change. Until those
-             * vars are set the `s3` disk silently no-ops on backup runs
-             * (Laravel filesystems treat unconfigured S3 disks as missing
-             * driver and skip them with a warning in the backup log).
+             * `s3` is an off-site copy, added only when `BACKUP_S3_BUCKET` is
+             * set (non-empty); the `s3` disk itself reads the AWS_* variables
+             * (bucket from AWS_BUCKET). Other off-site destinations (SFTP, FTP,
+             * S3-compatible) are added from the Backup destinations page and
+             * appended to this list at runtime (App\Support\BackupDestinations).
              */
-            'disks' => env('BACKUP_S3_BUCKET') !== null
+            'disks' => filled(env('BACKUP_S3_BUCKET'))
                 ? ['local', 's3']
                 : ['local'],
+
+            // One destination that cannot be reached (a remote server down,
+            // credentials expired) must not cost the others their copy: each
+            // failure is recorded and notified on its own, and the run fails
+            // only when no destination got the archive.
+            'continue_on_failure' => true,
         ],
 
         /*
@@ -198,7 +206,10 @@ return [
          * The password to be used for archive encryption.
          * Set to `null` to disable encryption.
          */
-        'password' => env('BACKUP_ARCHIVE_PASSWORD'),
+        // An empty value in .env means "no password", not an empty password:
+        // spatie encrypts with any non-null value and zip refuses an empty one,
+        // which failed every backup.
+        'password' => env('BACKUP_ARCHIVE_PASSWORD') ?: null,
 
         /*
          * The encryption algorithm to be used for archive encryption.

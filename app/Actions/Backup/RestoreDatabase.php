@@ -7,6 +7,7 @@ namespace App\Actions\Backup;
 use App\Models\BackupRun;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
 use RuntimeException;
 use Symfony\Component\Process\ExecutableFinder;
@@ -24,7 +25,8 @@ use ZipArchive;
  *            If it fails, ABORT before touching the database.
  *   STEP B — extract the .sql dump from db-dumps/ inside the zip.
  *   STEP C — import the dump into the default connection (mysql CLI, or
- *            DB::unprepared fallback).
+ *            statement-by-statement PDO fallback), keeping backup_runs as it is
+ *            now, then empty the runtime tables (queue, cache, sessions).
  *   STEP D — record a BackupRun row describing the outcome.
  *
  * The safety snapshot is intentionally isolated in {@see safetySnapshot()} so
@@ -69,8 +71,14 @@ class RestoreDatabase
             // STEP B — extract the .sql dump from db-dumps/ inside the zip.
             $sqlPath = $this->extractSqlDump($localZip);
 
-            // STEP C — import the dump into the default connection.
-            $this->importDump($sqlPath);
+            // STEP C — import the dump into the default connection. The dump
+            // carries backup_runs as it was when it was taken; the history (and
+            // with it every fingerprint that makes a newer archive, the safety
+            // snapshot included, restorable) is put back as it is now.
+            $this->keepingRunHistory(fn () => $this->importDump($sqlPath));
+
+            // STEP C2 — drop the runtime state the dump brought back with it.
+            $this->clearRuntimeState();
 
             // STEP D — record success.
             return BackupRun::create([
@@ -84,15 +92,21 @@ class RestoreDatabase
             ]);
         } catch (Throwable $throwable) {
             // STEP D — record failure, then re-throw so the caller can surface it.
-            BackupRun::create([
-                'type' => 'restore',
-                'destination_disk' => $disk,
-                'status' => 'failed',
-                'started_at' => now(),
-                'finished_at' => now(),
-                'triggered_by_user_id' => $userId,
-                'message' => 'Restore failed: ' . $throwable->getMessage(),
-            ]);
+            // After an import that stopped halfway the table may be unusable:
+            // the original error is the one that matters.
+            try {
+                BackupRun::create([
+                    'type' => 'restore',
+                    'destination_disk' => $disk,
+                    'status' => 'failed',
+                    'started_at' => now(),
+                    'finished_at' => now(),
+                    'triggered_by_user_id' => $userId,
+                    'message' => 'Restore failed: ' . $throwable->getMessage(),
+                ]);
+            } catch (Throwable) {
+                // Nothing more to record.
+            }
 
             throw $throwable instanceof RuntimeException
                 ? $throwable
@@ -244,7 +258,9 @@ class RestoreDatabase
      */
     protected function safetySnapshot(): void
     {
-        $exitCode = Artisan::call('backup:run', ['--only-db' => true]);
+        // Local only: an unreachable remote destination must not block a
+        // restore, and the snapshot is needed here, on this server.
+        $exitCode = Artisan::call('backup:run', ['--only-db' => true, '--only-to-disk' => 'local']);
 
         if ($exitCode !== 0) {
             // ABORT: do NOT touch the database when the safety net failed.
@@ -352,8 +368,11 @@ class RestoreDatabase
     {
         $hash = is_file($localZip) ? hash_file('sha256', $localZip) : false;
 
+        // Any successful run that produced this exact archive: the nightly
+        // backup ("backup") and the ones started from the Backup & Health page
+        // ("full", "db", "files") alike.
         $known = is_string($hash) && BackupRun::query()
-            ->where('type', 'backup')
+            ->where('status', 'success')
             ->where('archive_sha256', $hash)
             ->exists();
 
@@ -385,19 +404,93 @@ class RestoreDatabase
         // shell command on this host) among them. It is used only when it can
         // be told to refuse them; otherwise the dump goes through PDO, where
         // such a line is just an SQL error (security audit 2026-11-13).
-        if ($driver === 'mysql' && $this->mysqlClientAvailable() && $this->clientSandboxOption() !== null) {
+        if (in_array($driver, ['mysql', 'mariadb'], true) && $this->mysqlClientAvailable() && $this->clientSandboxOption() !== null) {
             $this->importViaMysqlClient($sqlPath, $config);
 
             return;
         }
 
-        $sql = file_get_contents($sqlPath);
+        $this->importViaPdo($sqlPath);
+    }
 
-        if ($sql === false) {
+    /**
+     * Run the dump statement by statement. A production dump is hundreds of MB:
+     * read whole it would exceed both PHP's memory and the server's
+     * max_allowed_packet. mysqldump ends every statement with ";" at the end of
+     * a line and escapes line breaks inside values, so a line ending in ";"
+     * closes a statement.
+     */
+    protected function importViaPdo(string $sqlPath): void
+    {
+        $in = fopen($sqlPath, 'rb');
+
+        if ($in === false) {
             throw new RuntimeException('Could not read the extracted SQL dump for import.');
         }
 
-        DB::unprepared($sql);
+        try {
+            $statement = '';
+
+            while (($line = fgets($in)) !== false) {
+                $statement .= $line;
+
+                if (str_ends_with(rtrim($line), ';')) {
+                    DB::unprepared($statement);
+                    $statement = '';
+                }
+            }
+
+            if (trim($statement) !== '') {
+                DB::unprepared($statement);
+            }
+        } finally {
+            fclose($in);
+        }
+    }
+
+    /**
+     * Empty the tables that hold runtime state, not records: as they were when
+     * the dump was taken they are wrong now. Jobs that were waiting then would
+     * run a second time, sessions closed since then (a logout, a password
+     * change) would be valid again, and cached values would be stale. Everyone
+     * signs in again after a restore.
+     */
+    protected function clearRuntimeState(): void
+    {
+        foreach (['jobs', 'job_batches', 'cache', 'cache_locks', 'sessions'] as $table) {
+            if (Schema::hasTable($table)) {
+                DB::table($table)->delete();
+            }
+        }
+    }
+
+    /**
+     * Run the import, then put backup_runs back as it was before it.
+     *
+     * backup_runs is the record of what happened on this installation: which
+     * archives exist and their fingerprints. Rolled back to the dump's copy,
+     * every archive made after that dump (the safety snapshot just taken among
+     * them) would be refused as unknown.
+     *
+     * @param callable(): void $import
+     */
+    protected function keepingRunHistory(callable $import): void
+    {
+        $rows = DB::table('backup_runs')->orderBy('id')->get()
+            ->map(fn (object $row): array => (array) $row)
+            ->all();
+
+        try {
+            $import();
+        } finally {
+            DB::transaction(function () use ($rows): void {
+                DB::table('backup_runs')->delete();
+
+                foreach (array_chunk($rows, 200) as $chunk) {
+                    DB::table('backup_runs')->insert($chunk);
+                }
+            });
+        }
     }
 
     /**
@@ -431,7 +524,8 @@ class RestoreDatabase
             $database,
         ];
 
-        $sql = file_get_contents($sqlPath);
+        // Streamed from the file: the dump is never held in PHP's memory.
+        $sql = fopen($sqlPath, 'rb');
 
         if ($sql === false) {
             throw new RuntimeException('Could not read the extracted SQL dump for import.');
@@ -445,7 +539,11 @@ class RestoreDatabase
             3600.0
         );
 
-        $process->run();
+        try {
+            $process->run();
+        } finally {
+            fclose($sql);
+        }
 
         if (! $process->isSuccessful()) {
             throw new RuntimeException(

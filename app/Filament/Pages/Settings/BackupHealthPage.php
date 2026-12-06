@@ -4,9 +4,9 @@ declare(strict_types=1);
 
 namespace App\Filament\Pages\Settings;
 
-use App\Actions\Backup\RestoreDatabase;
 use App\Filament\Concerns\ExplainsPage;
 use App\Filament\Resources\BackupDestinationResource;
+use App\Jobs\RestoreFromBackupCenter;
 use App\Jobs\RunBackupFromBackupCenter;
 use App\Models\BackupRun;
 use App\Settings\BackupSettings;
@@ -14,7 +14,9 @@ use App\Support\DisplayDate;
 use Carbon\Carbon;
 use Filament\Actions\Action;
 use Filament\Forms\Components\Checkbox;
+use Filament\Forms\Components\TagsInput;
 use Filament\Forms\Components\TextInput;
+use Filament\Forms\Components\Toggle;
 use Filament\Notifications\Notification;
 use Filament\Pages\Page;
 use Filament\Schemas\Components\Section;
@@ -106,6 +108,9 @@ class BackupHealthPage extends Page
             'keep_daily' => $settings->keep_daily,
             'keep_weekly' => $settings->keep_weekly,
             'keep_monthly' => $settings->keep_monthly,
+            'notify_emails' => array_values($settings->notify_emails),
+            'notify_on_failure' => $settings->notify_on_failure,
+            'notify_on_success' => $settings->notify_on_success,
         ]);
 
         $this->health = $this->buildHealthSummary();
@@ -143,6 +148,24 @@ class BackupHealthPage extends Page
                             ->required()
                             ->suffix('months'),
                     ]),
+
+                Section::make('Notifications')
+                    ->description('Who is emailed about backups. A failed backup, a failed cleanup or a stale backup is never silent when at least one address is set here or in MAIL_BACKUP_RECIPIENT.')
+                    ->columns(['default' => 1, 'sm' => 2])
+                    ->schema([
+                        TagsInput::make('notify_emails')
+                            ->label('Email addresses')
+                            ->placeholder('name@example.org')
+                            ->helperText('Press Enter after each address. Empty: the address set in MAIL_BACKUP_RECIPIENT on the server.')
+                            ->nestedRecursiveRules(['email'])
+                            ->columnSpanFull(),
+
+                        Toggle::make('notify_on_failure')
+                            ->label('Email when a backup or cleanup fails, or no recent backup is found'),
+
+                        Toggle::make('notify_on_success')
+                            ->label('Email after every successful backup'),
+                    ]),
             ]);
     }
 
@@ -158,11 +181,14 @@ class BackupHealthPage extends Page
         $settings->keep_daily = (int) $state['keep_daily'];
         $settings->keep_weekly = (int) $state['keep_weekly'];
         $settings->keep_monthly = (int) $state['keep_monthly'];
+        $settings->notify_emails = array_values(array_unique(array_map('trim', (array) ($state['notify_emails'] ?? []))));
+        $settings->notify_on_failure = (bool) ($state['notify_on_failure'] ?? true);
+        $settings->notify_on_success = (bool) ($state['notify_on_success'] ?? false);
         $settings->save();
 
         Notification::make()
-            ->title('Retention settings saved')
-            ->body('The new retention policy will apply on the next cleanup run.')
+            ->title('Backup settings saved')
+            ->body('The retention policy applies from the next cleanup run, the notification settings from the next backup.')
             ->success()
             ->send();
     }
@@ -363,25 +389,62 @@ class BackupHealthPage extends Page
         // Pass the disk + relative path (NOT a local filesystem path): the
         // restore service streams the archive off whatever disk it lives on
         // (local/ftp/sftp/s3) into a local temp file, so restoring from a
-        // remote destination works too.
-        try {
-            $run = app(RestoreDatabase::class)->restore($disk, $path, auth()->id());
+        // remote destination works too. It runs on the queue: a production
+        // restore takes minutes and far more memory than a web request has.
+        RestoreFromBackupCenter::dispatch($disk, $path, auth()->id());
 
-            Notification::make()
-                ->title('Database restored')
-                ->body($run->message ?? 'The database was restored from the selected backup.')
-                ->success()
-                ->send();
-        } catch (\Throwable $throwable) {
-            Notification::make()
-                ->title('Restore failed')
-                ->body($throwable->getMessage())
-                ->danger()
-                ->persistent()
-                ->send();
-        }
+        Notification::make()
+            ->title('Restore started')
+            ->body('The database is being restored from ' . basename($path) . ' in the background. It takes a few minutes; the result will appear in the notifications (bell icon). Avoid editing records until then: changes made meanwhile are overwritten.')
+            ->warning()
+            ->persistent()
+            ->send();
 
         $this->health = $this->buildHealthSummary();
+    }
+
+    /**
+     * What makes the backups worth having beyond "a zip exists": each item is
+     * one that, missing, loses data or hides a failure without anyone noticing.
+     *
+     * @return list<array{ok: bool, label: string, message: string}>
+     */
+    public function checkSafeguards(): array
+    {
+        /** @var array<int, string> $disks */
+        $disks = (array) config('backup.backup.destination.disks', ['local']);
+        $offsite = array_values(array_filter($disks, fn (string $disk): bool => ($disk !== 'local')
+            && ! in_array((string) config("filesystems.disks.{$disk}.driver"), ['local'], true)));
+
+        $recipients = array_values(array_filter((array) config('backup.notifications.mail.to')));
+        $mailer = (string) config('mail.default');
+        $mailWorks = $recipients !== [] && ! in_array($mailer, ['log', 'array'], true);
+
+        return [
+            [
+                'ok' => filled(config('backup.backup.password')),
+                'label' => 'Archives encrypted',
+                'message' => filled(config('backup.backup.password'))
+                    ? 'Every file in the archive is encrypted (AES-256).'
+                    : 'No backup password is set (BACKUP_ARCHIVE_PASSWORD): the archives hold the database and the .env in clear.',
+            ],
+            [
+                'ok' => $offsite !== [],
+                'label' => 'Copy off this server',
+                'message' => $offsite !== []
+                    ? 'Also copied to: ' . implode(', ', $offsite) . '.'
+                    : 'Archives are kept only on this server: if the server or its disk is lost, the backups go with it. Add a destination on another machine.',
+            ],
+            [
+                'ok' => $mailWorks,
+                'label' => 'Failure emails',
+                'message' => match (true) {
+                    $recipients === [] => 'No recipient: a failed backup would be noticed only on this page. Add an address under Notifications.',
+                    ! $mailWorks => "Recipients are set, but the mailer is \"{$mailer}\": no email leaves the server. Set the SMTP settings in .env.",
+                    default => 'Sent to ' . implode(', ', $recipients) . '.',
+                },
+            ],
+        ];
     }
 
     // ─── actions ────────────────────────────────────────────────────────────
@@ -437,7 +500,7 @@ class BackupHealthPage extends Page
                 ->action(fn () => $this->queueBackup('files', ['--only-files' => true])),
 
             Action::make('save')
-                ->label('Save retention')
+                ->label('Save settings')
                 ->icon('heroicon-o-check')
                 ->color('gray')
                 ->action(fn () => $this->save()),
@@ -501,6 +564,7 @@ class BackupHealthPage extends Page
             'db' => $this->checkDbConnection(),
             'backup' => $this->checkLatestBackup(),
             'disk' => $this->checkDiskFreeSpace(),
+            'safeguards' => $this->checkSafeguards(),
         ];
     }
 
@@ -543,10 +607,13 @@ class BackupHealthPage extends Page
             $latest = $files->last();
             $lastModified = $disk->lastModified($latest);
             $size = $disk->size($latest);
+            // The nightly run is at 02:30: older than a day and a few hours
+            // means at least one night was missed.
+            $fresh = $lastModified >= now()->subHours(26)->getTimestamp();
 
             return [
-                'ok' => true,
-                'message' => 'Backup found',
+                'ok' => $fresh,
+                'message' => $fresh ? 'Backup found' : 'The latest backup is more than a day old: the nightly backup did not run or failed.',
                 'file' => basename((string) $latest),
                 'date' => Carbon::createFromTimestamp($lastModified)->format(DisplayDate::DATE_TIME),
                 'size' => $this->formatBytes($size),
