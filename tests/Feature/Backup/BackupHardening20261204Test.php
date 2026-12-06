@@ -155,6 +155,7 @@ it('passes the dump to the mysql client as a stream, not as a string', function 
     expect($source)->toContain("\$sql = fopen(\$sqlPath, 'rb');")
         ->not->toContain('$sql = file_get_contents($sqlPath);');
 
+    // nosemgrep: php.lang.security.unlink-use.unlink-use -- $path is the temp file this test just made via tempnam(), never user input.
     @unlink($path);
 });
 
