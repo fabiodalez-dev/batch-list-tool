@@ -36,15 +36,15 @@ Open <http://127.0.0.1:8000/admin>.
 
 Installing on a server behind a reverse proxy or HTTPS terminator: see [docs/deploy/reverse-proxy.md](docs/deploy/reverse-proxy.md) for `TRUSTED_PROXIES` and `APP_URL`.
 
-### Default admin (local dev only)
+### First admin
 
 | Field | Value |
 |---|---|
 | Email | `admin@batchlist.local` |
-| Password | `ChangeMe!Local2026` |
+| Password | random, printed once by `php artisan db:seed` |
 | Role | `super_admin` |
 
-**⚠ Local-only credentials.** Staging and production use rotated passwords delivered via Bitwarden Send.
+The password is shown only when the account is created, so save it then. Running the seeder again never changes the password of an existing account.
 
 ---
 

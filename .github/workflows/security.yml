@@ -44,11 +44,9 @@ jobs:
         run: composer install --no-interaction --prefer-dist --no-progress --no-scripts
 
       - name: Run composer audit
-        # `extra.audit.ignore` in composer.json holds the temporary
-        # exclusion list (currently the 4 Symfony CVEs from 2026-05-26
-        # whose 8.0.13 patch hasn't shipped yet). When Symfony releases,
-        # remove those IDs from composer.json and this gate goes back to
-        # being a hard fail.
+        # `config.audit.ignore` in composer.json holds the temporary
+        # exclusions, each with its reason and when to remove it. Any other
+        # advisory still fails this gate.
         run: composer audit --no-interaction --format=plain
 
   semgrep:

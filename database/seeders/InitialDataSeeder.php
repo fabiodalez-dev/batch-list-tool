@@ -7,11 +7,14 @@ use App\Models\User;
 use Illuminate\Database\Seeder;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Str;
 use Spatie\Permission\Models\Permission;
 use Spatie\Permission\Models\Role;
 
 class InitialDataSeeder extends Seeder
 {
+    public const ADMIN_EMAIL = 'admin@batchlist.local';
+
     public function run(): void
     {
         // ----- Generate Filament Shield permissions FIRST so the role-permission sync below has something to assign -----
@@ -74,29 +77,46 @@ class InitialDataSeeder extends Seeder
         );
 
         // ----- Admin user -----
-        $adminUser = User::firstOrCreate(
-            ['email' => 'admin@batchlist.local'],
-            [
-                'name' => 'NRA Admin',
-                'password' => Hash::make('ChangeMe!Local2026'),
-                'default_repository_id' => $main->id,
-                'is_active' => true,
-                'email_verified_at' => now(),
-            ]
-        );
-        $adminUser->assignRole('super_admin');
-        $adminUser->repositories()->syncWithoutDetaching([$main->id => ['is_default' => true]]);
+        $adminPassword = self::createAdmin($main);
 
         // ----- Sample domain data is loaded by the `nra:import-samples` command, not here. -----
         // The seeder only sets up the bare minimum required for someone to log in.
 
         $this->command->info('');
         $this->command->info('═══════════════════════════════════════════════════');
-        $this->command->info(' Admin user created:');
-        $this->command->info('   Email:    admin@batchlist.local');
-        $this->command->info('   Password: ChangeMe!Local2026');
+        $this->command->info($adminPassword === null ? ' Admin user already there, password unchanged:' : ' Admin user created:');
+        $this->command->info('   Email:    ' . self::ADMIN_EMAIL);
+        if ($adminPassword !== null) {
+            $this->command->info('   Password: ' . $adminPassword);
+            $this->command->info('   Shown only now: save it, or change it after the first login.');
+        }
         $this->command->info('   URL:      http://127.0.0.1:8000/admin');
         $this->command->info('═══════════════════════════════════════════════════');
+    }
+
+    /**
+     * Creates the first administrator with a random password and returns that
+     * password, or null when the account is already there (its password is then
+     * left alone). It must never be a fixed value: this repository is public.
+     */
+    public static function createAdmin(Repository $repository): ?string
+    {
+        $password = Str::password(20);
+
+        $admin = User::firstOrCreate(
+            ['email' => self::ADMIN_EMAIL],
+            [
+                'name' => 'NRA Admin',
+                'password' => Hash::make($password),
+                'default_repository_id' => $repository->id,
+                'is_active' => true,
+                'email_verified_at' => now(),
+            ]
+        );
+        $admin->assignRole('super_admin');
+        $admin->repositories()->syncWithoutDetaching([$repository->id => ['is_default' => true]]);
+
+        return $admin->wasRecentlyCreated ? $password : null;
     }
 
     /**
