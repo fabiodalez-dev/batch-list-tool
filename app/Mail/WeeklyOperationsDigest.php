@@ -45,7 +45,7 @@ class WeeklyOperationsDigest extends Mailable
     public function content(): Content
     {
         return new Content(
-            view: 'emails.weekly-operations-digest',
+            markdown: 'emails.weekly-operations-digest',
             with: ['stats' => $this->stats],
         );
     }

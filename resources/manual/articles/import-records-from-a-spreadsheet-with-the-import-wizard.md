@@ -55,7 +55,7 @@ On the **Preview & map columns** step, check **Detected rows** and **First 10 ro
 
 ## 8. Validate the rows
 
-On the **Validate rows** step, select **Run validation**. The wizard checks every row without writing anything and lists each failing row with its field and error. You may continue when at least one row is valid; invalid rows are skipped during the import, so correct the spreadsheet first if they matter.
+On the **Validate rows** step, select **Run validation**. The wizard checks every row without writing anything and lists each failing row with its field and error. Besides the format of the values, it checks the rows against the archive: a series that does not exist, a batch number that is not allowed or a value already in use is reported here, and so is the number of rows that are already in the archive or repeated in the sheet. On a very long sheet only the first rows get the check against the archive, and the page says how many. You may continue when at least one row is valid; invalid rows are skipped during the import, so correct the spreadsheet first if they matter.
 
 ## 9. Confirm the import
 

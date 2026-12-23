@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Filament\Imports\Concerns;
 
+use App\Exceptions\RowAlreadyExistsException;
 use Filament\Actions\Imports\Exceptions\RowImportFailedException;
 use Filament\Actions\Imports\Importer;
 use Filament\Actions\Imports\Jobs\ImportCsv;
@@ -41,9 +42,7 @@ trait SkipsExistingRows
             && $record->exists
             && ($this->options['skip_duplicates'] ?? false)
         ) {
-            throw new RowImportFailedException(
-                'Skipped — row already exists (skip duplicates enabled).'
-            );
+            throw new RowAlreadyExistsException($record);
         }
     }
 }
