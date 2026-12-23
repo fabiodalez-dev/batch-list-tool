@@ -108,6 +108,11 @@
         "allow-plugins": {
             "pestphp/pest-plugin": true,
             "php-http/discovery": true
+        },
+        "audit": {
+            "ignore": {
+                "PKSA-fzw3-cjhk-3239": "openspout 4.x has no fixed release and Filament requires ^4.23. Only signed-in users can upload spreadsheets. Remove when Filament accepts openspout 5.16.1 or later."
+            }
         }
     },
     "minimum-stability": "stable",
