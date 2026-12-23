@@ -643,3 +643,26 @@ test('omni-search by nonexistent accession code returns empty result', function 
     $records = $component->instance()->getTableRecords();
     expect(count($records->items()))->toBe(0);
 });
+
+test('search finds both direct and inherited locations by code', function (): void {
+    $this->actingAs(omni_actAsAdmin());
+    $repo = omni_makeRepo();
+    $series = omni_makeSeries();
+    $location = omni_makeLocation($repo->id, ['code' => 'REVX992', 'name' => 'Review shelf']);
+    $other = omni_makeLocation($repo->id, ['code' => 'REVX993']);
+    $box = omni_makeBox(omni_makeBatch($repo->id)->id, [
+        'location_id' => $location->id,
+        'repository_id' => $repo->id,
+    ]);
+    $direct = omni_makeDoc($repo->id, $series->id, ['location_id' => $location->id]);
+    $inherited = omni_makeDoc($repo->id, $series->id, ['location_id' => null, 'current_box_id' => $box->id]);
+    $override = omni_makeDoc($repo->id, $series->id, ['location_id' => $other->id, 'current_box_id' => $box->id]);
+
+    expect($inherited->fresh()->effectiveLocation()?->id)->toBe($location->id);
+
+    Livewire::test(ListDocuments::class)
+        ->assertCanSeeTableRecords([$direct, $inherited, $override])
+        ->set('tableSearch', 'REVX992')
+        ->assertCanSeeTableRecords([$direct, $inherited])
+        ->assertCanNotSeeTableRecords([$override]);
+});

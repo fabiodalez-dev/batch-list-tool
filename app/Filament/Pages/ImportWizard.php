@@ -18,6 +18,7 @@ use App\Jobs\ImportCsvSlice;
 use App\Models\ImportProfile;
 use App\Models\User;
 use App\Support\ActiveRepository;
+use App\Support\BulkImport\ImportRehearsal;
 use App\Support\BulkImport\SpreadsheetHeaders;
 use App\Support\BulkImport\TemplateGenerator;
 use App\Support\BulkImport\XlsxStream;
@@ -474,7 +475,7 @@ class ImportWizard extends Page
      * Livewire payload must not be able to fake a clean preflight to bypass
      * the "nothing valid to import" Halt.
      *
-     * @var array{total:int, valid:int, invalid:int, errors:list<array{row:int, field:string, message:string}>, truncated:bool}|null
+     * @var array{total:int, valid:int, invalid:int, errors:list<array{row:int, field:string, message:string}>, truncated:bool, checked?:int, partial?:bool, existing?:int, repeated?:int}|null
      */
     #[Locked]
     public ?array $preflightResult = null;
@@ -1192,8 +1193,19 @@ class ImportWizard extends Page
         }
         /** @var array<string, string|null> $columnMap */
         // Rows streamed from the CSV: a big sheet held in memory in full is what
-        // made the wizard fail (client 2026-10-12).
-        $this->preflightResult = self::validateRows($importerClass, self::csvRows($csvPath, $headers), $columnMap);
+        // made the wizard fail (client 2026-10-12). Series are the exception,
+        // as in startImport(): parents first, across the whole (small) sheet.
+        $rows = self::csvRows($csvPath, $headers);
+        if ($importerClass === SeriesImporter::class) {
+            $rows = self::seriesRowsInImportOrder($rows, $columnMap);
+        }
+
+        /** @var User $user */
+        $user = auth()->user();
+        $this->preflightResult = self::checkRows($importerClass, $rows, $columnMap, [
+            'skip_duplicates' => ! (bool) ($state['overwrite_existing'] ?? false),
+            'repository_id' => app(ActiveRepository::class)->id(),
+        ], $user);
 
         $r = $this->preflightResult;
 
@@ -1219,6 +1231,30 @@ class ImportWizard extends Page
     }
 
     /**
+     * Check rows for format AND against the archive: each row that passes the
+     * column rules is also run through the importer itself, and undone.
+     *
+     * @param class-string<Importer> $importerClass
+     * @param iterable<int, array<string, string>> $rows
+     * @param array<string, string|null> $columnMap
+     * @param array<string, mixed> $options the options the import will get
+     * @return array{total:int, valid:int, invalid:int, errors:list<array{row:int, field:string, message:string}>, truncated:bool, checked:int, partial:bool, existing:int, repeated:int}
+     */
+    public static function checkRows(string $importerClass, iterable $rows, array $columnMap, array $options, User $user, float $seconds = 20.0): array
+    {
+        $rehearsal = new ImportRehearsal($importerClass, $columnMap, $options, $user, $seconds);
+        $result = $rehearsal->run(fn (): array => self::validateRows($importerClass, $rows, $columnMap, $rehearsal));
+
+        return [
+            ...$result,
+            'checked' => $rehearsal->checked,
+            'partial' => $rehearsal->stopped,
+            'existing' => $rehearsal->existing,
+            'repeated' => $rehearsal->repeated,
+        ];
+    }
+
+    /**
      * Validate every mapped row against the importer's per-column data rules.
      * Pure + static so it is trivially unit-testable without a Livewire mount.
      *
@@ -1227,7 +1263,7 @@ class ImportWizard extends Page
      * @param array<string, string|null> $columnMap importerField → Excel header
      * @return array{total:int, valid:int, invalid:int, errors:list<array{row:int, field:string, message:string}>, truncated:bool}
      */
-    public static function validateRows(string $importerClass, iterable $rows, array $columnMap): array
+    public static function validateRows(string $importerClass, iterable $rows, array $columnMap, ?ImportRehearsal $rehearsal = null): array
     {
         // Collect the scalar / Rule-object data rules per importer field,
         // dropping Closure rules (relationship-existence checks) that need a
@@ -1295,8 +1331,16 @@ class ImportWizard extends Page
             }
 
             $validator = Validator::make($mapped, $rulesByField, [], $labels);
-            if (! $validator->fails()) {
-                continue;
+            $problems = $validator->errors()->messages();
+            if ($problems === []) {
+                if ($importerClass === DocumentImporter::class) {
+                    $row[DocumentImporter::SOURCE_ROW_KEY] = (string) $index;
+                }
+                $refusal = $rehearsal?->problemWith($row);
+                if ($refusal === null) {
+                    continue;
+                }
+                $problems = ['Archive check' => [$refusal]];
             }
 
             $invalid++;
@@ -1305,7 +1349,7 @@ class ImportWizard extends Page
             }
             // +2: spreadsheet row number (1-based + header row).
             $rowNumber = $index + 2;
-            foreach ($validator->errors()->messages() as $field => $messages) {
+            foreach ($problems as $field => $messages) {
                 foreach ((array) $messages as $message) {
                     $errors[] = [
                         'row' => $rowNumber,
@@ -1951,11 +1995,11 @@ class ImportWizard extends Page
      * report BEFORE the import is dispatched, instead of discovering bad
      * rows only in the post-hoc "failed rows" CSV.
      *
-     * The validation here is bounded to the scalar / Rule-object rules
-     * declared on each column (enum membership, formats, lengths, required
-     * values). Foreign-key existence and DB-unique violations still surface
-     * in the failed-rows download after dispatch — replicating Filament's
-     * full relationship-resolution pipeline here would be fragile and slow.
+     * Rows that pass the column rules (enum membership, formats, lengths,
+     * required values) are then run through the importer itself and undone
+     * ({@see ImportRehearsal}), which finds missing series, forbidden batches
+     * and values already taken. On a sheet too long to finish in the time
+     * allowed, the panel says how many rows got this second check.
      */
     protected function stepValidate(): Step
     {
@@ -2089,6 +2133,7 @@ class ImportWizard extends Page
             return '<p class="text-sm font-medium text-success-600">'
                 . sprintf('All %d rows pass validation. You can continue.', $r['total'])
                 . '</p>'
+                . $this->renderArchiveNotes()
                 . $this->renderStructuralWarnings();
         }
 
@@ -2096,7 +2141,7 @@ class ImportWizard extends Page
             . sprintf('%d of %d rows would fail validation.', $r['invalid'], $r['total'])
             . '</p>'
             . '<p class="mt-1 text-xs text-gray-600 dark:text-gray-400">'
-            . sprintf('%d rows are valid and will be imported; invalid rows are skipped.', $r['valid'])
+            . sprintf('%d rows are valid; invalid rows are skipped.', $r['valid'])
             . '</p>';
 
         $rowsHtml = '';
@@ -2120,7 +2165,29 @@ class ImportWizard extends Page
             . '<th class="px-2 py-1 text-left font-medium bg-gray-100 dark:bg-gray-800">Error</th>'
             . '</tr></thead><tbody>' . $rowsHtml . '</tbody></table></div>'
             . $truncatedNote
+            . $this->renderArchiveNotes()
             . $this->renderStructuralWarnings();
+    }
+
+    /** What the check against the archive found besides refused rows. */
+    protected function renderArchiveNotes(): string
+    {
+        $r = $this->preflightResult ?? [];
+        $notes = [];
+        if (($r['partial'] ?? false) === true) {
+            $notes[] = sprintf('This is a long sheet: %d rows were checked against the records in the archive, and the rest only for their format. After the import, download the failed rows to see any that were refused.', $r['checked'] ?? 0);
+        }
+        if (($r['existing'] ?? 0) > 0) {
+            $notes[] = sprintf('Rows already in the archive: %d. They are skipped, unless you choose in the last step to update existing records.', $r['existing']);
+        }
+        if (($r['repeated'] ?? 0) > 0) {
+            $notes[] = sprintf('Rows that repeat a record from an earlier row of this sheet: %d. Only the first is imported, unless you choose in the last step to update existing records.', $r['repeated']);
+        }
+
+        return implode('', array_map(
+            static fn (string $note): string => '<p class="mt-2 text-xs text-warning-700 dark:text-warning-400">' . e($note) . '</p>',
+            $notes,
+        ));
     }
 
     /**
@@ -2823,6 +2890,28 @@ class ImportWizard extends Page
         }
 
         return $ordered;
+    }
+
+    /**
+     * Series rows in the order the import takes them, each still under its
+     * position in the sheet so that errors name the right row.
+     *
+     * @param iterable<int, array<string, string>> $rows
+     * @param array<string, string|null> $columnMap
+     * @return \Generator<int, array<string, mixed>>
+     */
+    private static function seriesRowsInImportOrder(iterable $rows, array $columnMap): \Generator
+    {
+        $numbered = [];
+        foreach ($rows as $i => $row) {
+            $numbered[] = [...$row, '__sheet_index' => $i];
+        }
+        $map = array_filter($columnMap, static fn (?string $v): bool => $v !== null && $v !== '');
+        foreach (self::sortSeriesRowsParentsFirst($numbered, $map) as $row) {
+            $i = $row['__sheet_index'];
+            unset($row['__sheet_index']);
+            yield $i => $row;
+        }
     }
 
     /** @return resource */

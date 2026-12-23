@@ -770,3 +770,17 @@ test('numeric Batch Number / Box No / Box Barcode cells (real Excel numeric arte
     expect(Box::withoutGlobalScope(ThroughBatchRepositoryScope::class)->where('barcode', '54609')->exists())->toBeTrue()
         ->and(Authority::withoutGlobalScopes()->where('identifier', '642')->exists())->toBeTrue();
 });
+
+test('the wizard check flags an unknown series before anything is imported', function (): void {
+    $repo = Repository::factory()->create(['code' => 'NRA']);
+    $user = axc_admin($repo->id);
+    $this->actingAs($user);
+    $rows = [axc_exRow1()];
+    $result = ImportWizard::checkRows(AccessionRowImporter::class, $rows, AXC_EX_MAP, ['repository_id' => $repo->id], $user);
+
+    expect(Document::withoutGlobalScope(RepositoryScope::class)->count())->toBe(0);
+    $import = axc_run($rows, AXC_EX_MAP, $user->id);
+    expect(axc_failures($import)[0])->toContain("Series 'REG' not found")
+        ->and($result['invalid'])->toBe(1)
+        ->and($result['errors'][0]['message'])->toBe(axc_failures($import)[0]);
+});

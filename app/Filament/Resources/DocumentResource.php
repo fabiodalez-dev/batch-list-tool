@@ -1749,11 +1749,17 @@ class DocumentResource extends Resource
                 $likeEsc($b, 'boxes.barcode', $needle, true);
             });
 
-            // Location
-            $q->orWhereHas('location', static function (Builder $l) use ($needle, $likeEsc): void {
+            // Search the same location the column displays. A direct location
+            // takes precedence over the location inherited from the box.
+            $matchesLocation = static function (Builder $l) use ($needle, $likeEsc): void {
                 $likeEsc($l, 'locations.code', $needle, false);
                 $likeEsc($l, 'locations.name', $needle, true);
-            });
+            };
+            $q->orWhereHas('location', $matchesLocation)
+                ->orWhere(static function (Builder $fallback) use ($matchesLocation): void {
+                    $fallback->whereDoesntHave('location')
+                        ->whereHas('currentBox.location', $matchesLocation);
+                });
 
             // Document flags — operator can find "needs_review" / "damaged"
             // by typing the type literal, or by typing the human-readable
