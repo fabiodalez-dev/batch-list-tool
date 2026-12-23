@@ -25,7 +25,7 @@
         "laravel/pulse": "^1.7",
         "laravel/scout": "^11.2",
         "laravel/tinker": "^3.0",
-        "laravolt/avatar": "^6.4",
+        "laravolt/avatar": "^8.0.2",
         "league/flysystem-ftp": "^3.0",
         "league/flysystem-sftp-v3": "^3.0",
         "maatwebsite/excel": "^3.1",
